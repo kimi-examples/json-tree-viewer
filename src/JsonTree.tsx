@@ -71,9 +71,9 @@ function buildRenderRows(value: unknown, collapsedPaths: Set<string>): RenderRow
       continue
     }
 
-    const entries =
+    const entries: [string | number, unknown][] =
       type === 'array'
-        ? (item.value as unknown[]).map((v, i) => [String(i), v] as [string, unknown])
+        ? (item.value as unknown[]).map((v, i) => [i, v] as [number, unknown])
         : Object.entries(item.value as Record<string, unknown>)
 
     const collapsed = collapsedPaths.has(item.path)
