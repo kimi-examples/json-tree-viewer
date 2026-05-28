@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react'
+import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 
 function getType(value: unknown): string {
   if (value === null) return 'null'
@@ -101,31 +101,215 @@ function buildRenderRows(value: unknown, collapsedPaths: Set<string>): RenderRow
   return rows
 }
 
+function getParentPath(path: string): string | null {
+  if (path === '$') return null
+  const lastSlash = path.lastIndexOf('/')
+  return lastSlash > 0 ? path.slice(0, lastSlash) : '$'
+}
+
+function parseBreadcrumbSegments(path: string): { label: string; path: string }[] {
+  const parts = path.split('/')
+  const segments: { label: string; path: string }[] = []
+  let currentPath = ''
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i]
+    if (i === 0) {
+      currentPath = part
+      segments.push({ label: part, path: currentPath })
+    } else {
+      currentPath = currentPath + '/' + part
+      const label = /^\d+$/.test(part) ? `[${part}]` : part
+      segments.push({ label, path: currentPath })
+    }
+  }
+  return segments
+}
+
 interface JsonTreeProps {
   value: unknown
 }
 
 export default function JsonTree({ value }: JsonTreeProps) {
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(new Set())
+  const [focusedIndex, setFocusedIndex] = useState(0)
+  const [searchQuery, setSearchQuery] = useState('')
   const prevValueRef = useRef(value)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([])
 
   useEffect(() => {
     if (prevValueRef.current !== value) {
       prevValueRef.current = value
       setCollapsedPaths(new Set())
+      setFocusedIndex(0)
     }
   }, [value])
 
   const rows = useMemo(() => buildRenderRows(value, collapsedPaths), [value, collapsedPaths])
 
-  return (
-    <div>
-      {rows.map((row) => {
-        const indent = row.depth * 16
+  useEffect(() => {
+    if (rows.length > 0 && focusedIndex >= rows.length) {
+      setFocusedIndex(rows.length - 1)
+    }
+  }, [rows.length, focusedIndex])
 
-        if (row.kind === 'scalar') {
+  useEffect(() => {
+    if (rows.length > 0) {
+      rowRefs.current[focusedIndex]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+  }, [focusedIndex])
+
+  const expand = useCallback((path: string) => {
+    setCollapsedPaths(prev => {
+      const next = new Set(prev)
+      next.delete(path)
+      return next
+    })
+  }, [])
+
+  const collapse = useCallback((path: string) => {
+    setCollapsedPaths(prev => {
+      const next = new Set(prev)
+      next.add(path)
+      return next
+    })
+  }, [])
+
+  const toggle = useCallback((path: string) => {
+    setCollapsedPaths(prev => {
+      const next = new Set(prev)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      return next
+    })
+  }, [])
+
+  const focusPath = useCallback((targetPath: string) => {
+    const idx = rows.findIndex(r => r.path === targetPath && (r.kind === 'header' || r.kind === 'scalar'))
+    if (idx !== -1) setFocusedIndex(idx)
+  }, [rows])
+
+  const focusParent = useCallback((path: string) => {
+    const parentPath = getParentPath(path)
+    if (parentPath) focusPath(parentPath)
+  }, [focusPath])
+
+  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
+    const target = e.target as HTMLElement
+    if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
+
+    const row = rows[focusedIndex]
+    if (!row) return
+
+    switch (e.key) {
+      case 'ArrowDown':
+        e.preventDefault()
+        setFocusedIndex(i => Math.min(i + 1, rows.length - 1))
+        break
+      case 'ArrowUp':
+        e.preventDefault()
+        setFocusedIndex(i => Math.max(i - 1, 0))
+        break
+      case 'ArrowRight':
+        e.preventDefault()
+        if (row.kind === 'header' && row.collapsed) expand(row.path)
+        break
+      case 'ArrowLeft':
+        e.preventDefault()
+        if (row.kind === 'header' && !row.collapsed) collapse(row.path)
+        else focusParent(row.path)
+        break
+      case ' ':
+        e.preventDefault()
+        if (row.kind === 'header') toggle(row.path)
+        break
+      case 'Enter':
+        e.preventDefault()
+        {
+          const val = row.value
+          const text = typeof val === 'string' ? val : JSON.stringify(val)
+          navigator.clipboard.writeText(text).catch(() => {})
+        }
+        break
+      case '/':
+        e.preventDefault()
+        searchRef.current?.focus()
+        break
+    }
+  }, [rows, focusedIndex, expand, collapse, toggle, focusParent])
+
+  const focusedPath = rows[focusedIndex]?.path ?? '$'
+  const breadcrumb = useMemo(() => parseBreadcrumbSegments(focusedPath), [focusedPath])
+
+  return (
+    <div
+      ref={containerRef}
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      className="flex flex-col outline-none h-full"
+      onClick={(e) => {
+        const target = e.target as HTMLElement
+        if (target.closest('input, button, textarea, select')) return
+        containerRef.current?.focus()
+      }}
+    >
+      <div className="flex-1 overflow-auto">
+        {rows.map((row, i) => {
+          const indent = row.depth * 16
+          const isFocused = i === focusedIndex
+          const focusClass = isFocused ? 'bg-blue-50 ring-1 ring-blue-300 rounded' : ''
+
+          if (row.kind === 'scalar') {
+            return (
+              <div
+                key={row.id}
+                ref={el => { rowRefs.current[i] = el }}
+                className={focusClass}
+                style={{ paddingLeft: indent }}
+                onClick={() => setFocusedIndex(i)}
+              >
+                {row.keyName !== undefined && (
+                  <>
+                    <span className="text-json-key">
+                      {typeof row.keyName === 'number' ? `[${row.keyName}]` : JSON.stringify(row.keyName)}
+                    </span>
+                    <span className="text-gray-500 mr-1">:</span>
+                  </>
+                )}
+                <Literal value={row.value} />
+              </div>
+            )
+          }
+
+          if (row.kind === 'close') {
+            const closeBrace = getType(row.value) === 'array' ? ']' : '}'
+            return (
+              <div
+                key={row.id}
+                ref={el => { rowRefs.current[i] = el }}
+                className={focusClass}
+                style={{ paddingLeft: indent }}
+                onClick={() => setFocusedIndex(i)}
+              >
+                <span className="text-gray-500">{closeBrace}</span>
+              </div>
+            )
+          }
+
+          const type = getType(row.value)
+          const openBrace = type === 'array' ? '[' : '{'
+          const closeBrace = type === 'array' ? ']' : '}'
+          const collapsed = row.collapsed ?? false
+
           return (
-            <div key={row.id} style={{ paddingLeft: indent }}>
+            <div
+              key={row.id}
+              ref={el => { rowRefs.current[i] = el }}
+              className={focusClass}
+              style={{ paddingLeft: indent }}
+              onClick={() => setFocusedIndex(i)}
+            >
               {row.keyName !== undefined && (
                 <>
                   <span className="text-json-key">
@@ -134,63 +318,61 @@ export default function JsonTree({ value }: JsonTreeProps) {
                   <span className="text-gray-500 mr-1">:</span>
                 </>
               )}
-              <Literal value={row.value} />
+              <button
+                className="inline-flex items-center justify-center w-4 h-4 mr-1 rounded hover:bg-gray-100 cursor-pointer select-none"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggle(row.path)
+                }}
+                aria-label={collapsed ? 'Expand' : 'Collapse'}
+              >
+                <span className="text-xs text-gray-500">{collapsed ? '▶' : '▼'}</span>
+              </button>
+              <span className="text-gray-500">{openBrace}</span>
+              {collapsed && (
+                <>
+                  <span className="text-gray-400">…</span>
+                  <span className="text-gray-500">{closeBrace}</span>
+                  <span className="text-gray-400 ml-1">{row.childCount} items</span>
+                </>
+              )}
             </div>
           )
-        }
+        })}
+      </div>
 
-        if (row.kind === 'close') {
-          const closeBrace = getType(row.value) === 'array' ? ']' : '}'
-          return (
-            <div key={row.id} style={{ paddingLeft: indent }}>
-              <span className="text-gray-500">{closeBrace}</span>
-            </div>
-          )
-        }
-
-        const type = getType(row.value)
-        const openBrace = type === 'array' ? '[' : '{'
-        const closeBrace = type === 'array' ? ']' : '}'
-        const collapsed = row.collapsed ?? false
-
-        return (
-          <div key={row.id} style={{ paddingLeft: indent }}>
-            {row.keyName !== undefined && (
-              <>
-                <span className="text-json-key">
-                  {typeof row.keyName === 'number' ? `[${row.keyName}]` : JSON.stringify(row.keyName)}
-                </span>
-                <span className="text-gray-500 mr-1">:</span>
-              </>
-            )}
-            <button
-              className="inline-flex items-center justify-center w-4 h-4 mr-1 rounded hover:bg-gray-100 cursor-pointer select-none"
-              onClick={() =>
-                setCollapsedPaths((prev) => {
-                  const next = new Set(prev)
-                  if (next.has(row.path)) {
-                    next.delete(row.path)
-                  } else {
-                    next.add(row.path)
-                  }
-                  return next
-                })
-              }
-              aria-label={collapsed ? 'Expand' : 'Collapse'}
-            >
-              <span className="text-xs text-gray-500">{collapsed ? '▶' : '▼'}</span>
-            </button>
-            <span className="text-gray-500">{openBrace}</span>
-            {collapsed && (
-              <>
-                <span className="text-gray-400">…</span>
-                <span className="text-gray-500">{closeBrace}</span>
-                <span className="text-gray-400 ml-1">{row.childCount} items</span>
-              </>
-            )}
-          </div>
-        )
-      })}
+      <div className="bg-white border-t border-gray-200 pt-2 mt-2">
+        <div className="flex flex-wrap items-center gap-1 text-xs text-gray-600 font-mono mb-2">
+          {breadcrumb.map((seg, i) => (
+            <span key={seg.path} className="flex items-center">
+              {i > 0 && <span className="mx-1 text-gray-400">{'>'}</span>}
+              <button
+                className="hover:text-blue-600 hover:underline cursor-pointer px-1 rounded"
+                onClick={() => {
+                  expand(seg.path)
+                  focusPath(seg.path)
+                }}
+              >
+                {seg.label}
+              </button>
+            </span>
+          ))}
+        </div>
+        <input
+          ref={searchRef}
+          type="text"
+          value={searchQuery}
+          onChange={e => setSearchQuery(e.target.value)}
+          onKeyDown={e => {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              containerRef.current?.focus()
+            }
+          }}
+          placeholder="Search... (press / to focus)"
+          className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono outline-none focus:border-blue-400"
+        />
+      </div>
     </div>
   )
 }

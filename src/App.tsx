@@ -71,7 +71,7 @@ export default function App() {
         <div className="px-4 py-3 border-b border-gray-200 font-semibold text-sm bg-gray-50">
           Tree View
         </div>
-        <div className="flex-1 overflow-auto p-4 font-mono text-sm">
+        <div className="flex-1 overflow-hidden p-4 font-mono text-sm">
           {error ? (
             <span className="text-error-text">Fix JSON errors to see the tree.</span>
           ) : (
