@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef, useCallback } from 'react'
 import JsonTree from './JsonTree.tsx'
 
 const SAMPLE_JSON = `{
@@ -21,14 +21,38 @@ function generateDeepJson(depth: number): unknown {
   return current
 }
 
+function setValueAtPath(obj: unknown, path: string, newValue: unknown): unknown {
+  if (path === '$') return newValue
+  const parts = path.slice(2).split('/')
+  const clone = JSON.parse(JSON.stringify(obj))
+  let current: unknown = clone
+  for (let i = 0; i < parts.length - 1; i++) {
+    const key = parts[i]
+    if (Array.isArray(current)) {
+      current = current[Number(key)]
+    } else if (current !== null && typeof current === 'object') {
+      current = (current as Record<string, unknown>)[key]
+    }
+  }
+  const lastKey = parts[parts.length - 1]
+  if (Array.isArray(current)) {
+    current[Number(lastKey)] = newValue
+  } else if (current !== null && typeof current === 'object') {
+    (current as Record<string, unknown>)[lastKey] = newValue
+  }
+  return clone
+}
+
 export default function App() {
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [input, setInput] = useState(SAMPLE_JSON)
   const [parsed, setParsed] = useState<unknown>(() => {
     try { return JSON.parse(SAMPLE_JSON) } catch { return null }
   })
   const [error, setError] = useState<string | null>(null)
+  const [generation, setGeneration] = useState(0)
 
-  const handleChange = (value: string) => {
+  const applyValue = useCallback((value: string) => {
     setInput(value)
     try {
       const result = JSON.parse(value)
@@ -38,7 +62,33 @@ export default function App() {
       setParsed(null)
       setError(err instanceof Error ? err.message : 'Invalid JSON')
     }
-  }
+  }, [])
+
+  const handleChange = useCallback((value: string) => {
+    applyValue(value)
+    setGeneration(g => g + 1)
+  }, [applyValue])
+
+  const handleTreeEdit = useCallback((path: string, newValue: unknown) => {
+    if (!parsed || typeof parsed !== 'object') return
+    const updated = setValueAtPath(parsed, path, newValue)
+    const newInput = JSON.stringify(updated, null, 2)
+
+    const textarea = textareaRef.current
+    const selStart = textarea?.selectionStart ?? 0
+    const selEnd = textarea?.selectionEnd ?? 0
+
+    applyValue(newInput)
+
+    requestAnimationFrame(() => {
+      const t = textareaRef.current
+      if (t) {
+        const len = t.value.length
+        t.selectionStart = Math.min(selStart, len)
+        t.selectionEnd = Math.min(selEnd, len)
+      }
+    })
+  }, [parsed, applyValue])
 
   return (
     <div className="flex h-screen w-screen bg-white text-gray-900">
@@ -55,6 +105,7 @@ export default function App() {
           )}
         </div>
         <textarea
+          ref={textareaRef}
           className="flex-1 w-full p-4 font-mono text-sm resize-none outline-none"
           spellCheck={false}
           value={input}
@@ -75,7 +126,7 @@ export default function App() {
           {error ? (
             <span className="text-error-text">Fix JSON errors to see the tree.</span>
           ) : (
-            <JsonTree value={parsed} />
+            <JsonTree value={parsed} generation={generation} onEdit={handleTreeEdit} />
           )}
         </div>
       </div>

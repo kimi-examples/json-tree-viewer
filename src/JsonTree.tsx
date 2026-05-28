@@ -23,6 +23,15 @@ function Literal({ value }: { value: unknown }) {
   }
 }
 
+function tryParse(raw: string): unknown {
+  const trimmed = raw.trim()
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    return trimmed
+  }
+}
+
 interface RenderRow {
   id: string
   kind: 'scalar' | 'header' | 'close'
@@ -128,24 +137,29 @@ function parseBreadcrumbSegments(path: string): { label: string; path: string }[
 
 interface JsonTreeProps {
   value: unknown
+  generation?: number
+  onEdit?: (path: string, newValue: unknown) => void
 }
 
-export default function JsonTree({ value }: JsonTreeProps) {
+export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProps) {
   const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(new Set())
   const [focusedIndex, setFocusedIndex] = useState(0)
   const [searchQuery, setSearchQuery] = useState('')
-  const prevValueRef = useRef(value)
+  const [editingPath, setEditingPath] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState('')
+  const prevGenRef = useRef(generation)
   const containerRef = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (prevValueRef.current !== value) {
-      prevValueRef.current = value
+    if (prevGenRef.current !== generation) {
+      prevGenRef.current = generation
       setCollapsedPaths(new Set())
       setFocusedIndex(0)
+      setEditingPath(null)
     }
-  }, [value])
+  }, [generation])
 
   const rows = useMemo(() => buildRenderRows(value, collapsedPaths), [value, collapsedPaths])
 
@@ -167,6 +181,17 @@ export default function JsonTree({ value }: JsonTreeProps) {
       virtualizer.scrollToIndex(focusedIndex, { align: 'auto' })
     }
   }, [focusedIndex, rows.length, virtualizer])
+
+  const startEdit = useCallback((row: RenderRow) => {
+    setEditingPath(row.path)
+    setEditDraft(typeof row.value === 'string' ? JSON.stringify(row.value) : String(row.value))
+  }, [])
+
+  const commitEdit = useCallback((path: string) => {
+    const parsed = tryParse(editDraft)
+    onEdit?.(path, parsed)
+    setEditingPath(null)
+  }, [editDraft, onEdit])
 
   const expand = useCallback((path: string) => {
     setCollapsedPaths(prev => {
@@ -245,7 +270,7 @@ export default function JsonTree({ value }: JsonTreeProps) {
         searchRef.current?.focus()
         break
     }
-  }, [rows, focusedIndex, expand, collapse, toggle, focusParent])
+  }, [rows, focusedIndex, expand, collapse, toggle, focusParent, startEdit])
 
   const focusedPath = rows[focusedIndex]?.path ?? '$'
   const breadcrumb = useMemo(() => parseBreadcrumbSegments(focusedPath), [focusedPath])
@@ -286,7 +311,36 @@ export default function JsonTree({ value }: JsonTreeProps) {
                         <span className="text-gray-500 mr-1">:</span>
                       </>
                     )}
-                    <Literal value={row.value} />
+                    {editingPath === row.path ? (
+                      <input
+                        autoFocus
+                        type="text"
+                        value={editDraft}
+                        onChange={e => setEditDraft(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            commitEdit(row.path)
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault()
+                            setEditingPath(null)
+                          }
+                        }}
+                        onBlur={() => setEditingPath(null)}
+                        className="font-mono text-sm outline-none border-b-2 border-blue-400 bg-transparent inline-block"
+                        style={{ width: `${Math.max(24, editDraft.length * 8 + 16)}px` }}
+                      />
+                    ) : (
+                      <span
+                        className="cursor-pointer hover:underline"
+                        onClick={e => {
+                          e.stopPropagation()
+                          startEdit(row)
+                        }}
+                      >
+                        <Literal value={row.value} />
+                      </span>
+                    )}
                   </>
                 )
               }
