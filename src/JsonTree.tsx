@@ -135,6 +135,21 @@ function parseBreadcrumbSegments(path: string): { label: string; path: string }[
   return segments
 }
 
+function toJsonPath(path: string): string {
+  if (path === '$') return '$'
+  const parts = path.split('/')
+  let result = '$'
+  for (let i = 1; i < parts.length; i++) {
+    const part = parts[i]
+    if (/^\d+$/.test(part)) {
+      result += `[${part}]`
+    } else {
+      result += '.' + part
+    }
+  }
+  return result
+}
+
 interface JsonTreeProps {
   value: unknown
   generation?: number
@@ -163,24 +178,87 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
 
   const rows = useMemo(() => buildRenderRows(value, collapsedPaths), [value, collapsedPaths])
 
-  useEffect(() => {
-    if (rows.length > 0 && focusedIndex >= rows.length) {
-      setFocusedIndex(rows.length - 1)
+  const { visibleRows, matchStates } = useMemo(() => {
+    const query = searchQuery.trim()
+    if (!query) {
+      return { visibleRows: rows, matchStates: new Map<number, { isMatch: boolean; isDimmed: boolean }>() }
     }
-  }, [rows.length, focusedIndex])
+
+    const q = query.toLowerCase()
+    const matchingPaths = new Set<string>()
+    const ancestorPaths = new Set<string>()
+
+    for (const row of rows) {
+      let match = false
+      const keyText = row.keyName !== undefined
+        ? (typeof row.keyName === 'number' ? `[${row.keyName}]` : JSON.stringify(row.keyName))
+        : ''
+      const valText = row.kind === 'scalar'
+        ? (typeof row.value === 'string' ? JSON.stringify(row.value) : String(row.value))
+        : ''
+
+      if (keyText.toLowerCase().includes(q)) match = true
+      if (valText.toLowerCase().includes(q)) match = true
+      if (toJsonPath(row.path).toLowerCase().includes(q)) match = true
+
+      if (match) {
+        matchingPaths.add(row.path)
+        let p = row.path
+        while (p !== '$') {
+          const parent = getParentPath(p)
+          if (!parent) break
+          ancestorPaths.add(parent)
+          p = parent
+        }
+      }
+    }
+
+    const visible = rows.filter(row => {
+      if (row.kind === 'header' || row.kind === 'scalar') {
+        return matchingPaths.has(row.path) || ancestorPaths.has(row.path)
+      }
+      if (row.kind === 'close') {
+        return matchingPaths.has(row.path) || ancestorPaths.has(row.path)
+      }
+      return false
+    })
+
+    const states = new Map<number, { isMatch: boolean; isDimmed: boolean }>()
+    for (let i = 0; i < visible.length; i++) {
+      const row = visible[i]
+      const isMatch = matchingPaths.has(row.path)
+      const isDimmed = !isMatch && (ancestorPaths.has(row.path) || matchingPaths.has(row.path))
+      states.set(i, { isMatch, isDimmed })
+    }
+
+    return { visibleRows: visible, matchStates: states }
+  }, [rows, searchQuery])
+
+  useEffect(() => {
+    if (visibleRows.length > 0 && focusedIndex >= visibleRows.length) {
+      setFocusedIndex(visibleRows.length - 1)
+    }
+  }, [visibleRows.length, focusedIndex])
+
+  useEffect(() => {
+    if (searchQuery.trim()) {
+      setEditingPath(null)
+    }
+  }, [searchQuery])
 
   const virtualizer = useVirtualizer({
-    count: rows.length,
+    count: visibleRows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 24,
     overscan: 20,
+    getItemKey: (index) => visibleRows[index]?.id ?? index,
   })
 
   useEffect(() => {
-    if (rows.length > 0) {
+    if (visibleRows.length > 0) {
       virtualizer.scrollToIndex(focusedIndex, { align: 'auto' })
     }
-  }, [focusedIndex, rows.length, virtualizer])
+  }, [focusedIndex, visibleRows.length, virtualizer])
 
   const startEdit = useCallback((row: RenderRow) => {
     setEditingPath(row.path)
@@ -219,9 +297,9 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
   }, [])
 
   const focusPath = useCallback((targetPath: string) => {
-    const idx = rows.findIndex(r => r.path === targetPath && (r.kind === 'header' || r.kind === 'scalar'))
+    const idx = visibleRows.findIndex(r => r.path === targetPath && (r.kind === 'header' || r.kind === 'scalar'))
     if (idx !== -1) setFocusedIndex(idx)
-  }, [rows])
+  }, [visibleRows])
 
   const focusParent = useCallback((path: string) => {
     const parentPath = getParentPath(path)
@@ -232,13 +310,13 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
     const target = e.target as HTMLElement
     if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
 
-    const row = rows[focusedIndex]
+    const row = visibleRows[focusedIndex]
     if (!row) return
 
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault()
-        setFocusedIndex(i => Math.min(i + 1, rows.length - 1))
+        setFocusedIndex(i => Math.min(i + 1, visibleRows.length - 1))
         break
       case 'ArrowUp':
         e.preventDefault()
@@ -270,9 +348,9 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
         searchRef.current?.focus()
         break
     }
-  }, [rows, focusedIndex, expand, collapse, toggle, focusParent, startEdit])
+  }, [visibleRows, focusedIndex, expand, collapse, toggle, focusParent])
 
-  const focusedPath = rows[focusedIndex]?.path ?? '$'
+  const focusedPath = visibleRows[focusedIndex]?.path ?? '$'
   const breadcrumb = useMemo(() => parseBreadcrumbSegments(focusedPath), [focusedPath])
 
   const virtualItems = virtualizer.getVirtualItems()
@@ -294,10 +372,13 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
         <div style={{ height: totalSize, width: '100%', position: 'relative' }}>
           {virtualItems.map(virtualItem => {
             const i = virtualItem.index
-            const row = rows[i]
+            const row = visibleRows[i]
             const indent = row.depth * 16
             const isFocused = i === focusedIndex
-            const focusClass = isFocused ? 'bg-blue-50 ring-1 ring-blue-300 rounded' : ''
+            const rowMatch = matchStates.get(i)
+            const matchClass = rowMatch?.isMatch ? 'bg-yellow-100' : ''
+            const dimClass = rowMatch?.isDimmed ? 'opacity-50' : ''
+            const focusClass = isFocused ? 'bg-blue-50 ring-1 ring-blue-300 opacity-100' : ''
 
             const content = (() => {
               if (row.kind === 'scalar') {
@@ -390,7 +471,7 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
             return (
               <div
                 key={virtualItem.key}
-                className={focusClass}
+                className={`${matchClass} ${dimClass} ${focusClass}`}
                 style={{
                   position: 'absolute',
                   top: 0,
