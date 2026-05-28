@@ -13,6 +13,14 @@ const SAMPLE_JSON = `{
   }
 }`
 
+function generateDeepJson(depth: number): unknown {
+  let current: unknown = 'leaf'
+  for (let i = 0; i < depth; i++) {
+    current = { nested: current }
+  }
+  return current
+}
+
 export default function App() {
   const [input, setInput] = useState(SAMPLE_JSON)
   const [parsed, setParsed] = useState<unknown>(() => {
@@ -35,8 +43,16 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen bg-white text-gray-900">
       <div className="flex flex-col w-1/2 border-r border-gray-200">
-        <div className="px-4 py-3 border-b border-gray-200 font-semibold text-sm bg-gray-50">
-          JSON Input
+        <div className="px-4 py-3 border-b border-gray-200 font-semibold text-sm bg-gray-50 flex items-center justify-between">
+          <span>JSON Input</span>
+          {import.meta.env.DEV && (
+            <button
+              className="text-xs bg-gray-200 hover:bg-gray-300 px-2 py-1 rounded cursor-pointer"
+              onClick={() => handleChange(JSON.stringify(generateDeepJson(1000)))}
+            >
+              Load 1000-deep
+            </button>
+          )}
         </div>
         <textarea
           className="flex-1 w-full p-4 font-mono text-sm resize-none outline-none"
