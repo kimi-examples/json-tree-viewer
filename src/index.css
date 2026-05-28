@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+@theme {
+  --color-json-string: #22c55e;
+  --color-json-number: #f59e0b;
+  --color-json-boolean: #3b82f6;
+  --color-json-null: #6b7280;
+  --color-json-key: #1e3a8a;
+  --color-error-bg: #fef2f2;
+  --color-error-text: #dc2626;
+  --color-error-border: #fecaca;
+}
