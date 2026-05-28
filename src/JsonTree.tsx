@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
+import { useVirtualizer } from '@tanstack/react-virtual'
 
 function getType(value: unknown): string {
   if (value === null) return 'null'
@@ -135,8 +136,8 @@ export default function JsonTree({ value }: JsonTreeProps) {
   const [searchQuery, setSearchQuery] = useState('')
   const prevValueRef = useRef(value)
   const containerRef = useRef<HTMLDivElement>(null)
+  const scrollRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
-  const rowRefs = useRef<(HTMLDivElement | null)[]>([])
 
   useEffect(() => {
     if (prevValueRef.current !== value) {
@@ -154,11 +155,18 @@ export default function JsonTree({ value }: JsonTreeProps) {
     }
   }, [rows.length, focusedIndex])
 
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 24,
+    overscan: 20,
+  })
+
   useEffect(() => {
     if (rows.length > 0) {
-      rowRefs.current[focusedIndex]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      virtualizer.scrollToIndex(focusedIndex, { align: 'auto' })
     }
-  }, [focusedIndex])
+  }, [focusedIndex, rows.length, virtualizer])
 
   const expand = useCallback((path: string) => {
     setCollapsedPaths(prev => {
@@ -242,6 +250,9 @@ export default function JsonTree({ value }: JsonTreeProps) {
   const focusedPath = rows[focusedIndex]?.path ?? '$'
   const breadcrumb = useMemo(() => parseBreadcrumbSegments(focusedPath), [focusedPath])
 
+  const virtualItems = virtualizer.getVirtualItems()
+  const totalSize = virtualizer.getTotalSize()
+
   return (
     <div
       ref={containerRef}
@@ -254,91 +265,94 @@ export default function JsonTree({ value }: JsonTreeProps) {
         containerRef.current?.focus()
       }}
     >
-      <div className="flex-1 overflow-auto">
-        {rows.map((row, i) => {
-          const indent = row.depth * 16
-          const isFocused = i === focusedIndex
-          const focusClass = isFocused ? 'bg-blue-50 ring-1 ring-blue-300 rounded' : ''
+      <div ref={scrollRef} className="flex-1 overflow-auto relative">
+        <div style={{ height: totalSize, width: '100%', position: 'relative' }}>
+          {virtualItems.map(virtualItem => {
+            const i = virtualItem.index
+            const row = rows[i]
+            const indent = row.depth * 16
+            const isFocused = i === focusedIndex
+            const focusClass = isFocused ? 'bg-blue-50 ring-1 ring-blue-300 rounded' : ''
 
-          if (row.kind === 'scalar') {
-            return (
-              <div
-                key={row.id}
-                ref={el => { rowRefs.current[i] = el }}
-                className={focusClass}
-                style={{ paddingLeft: indent }}
-                onClick={() => setFocusedIndex(i)}
-              >
-                {row.keyName !== undefined && (
+            const content = (() => {
+              if (row.kind === 'scalar') {
+                return (
                   <>
-                    <span className="text-json-key">
-                      {typeof row.keyName === 'number' ? `[${row.keyName}]` : JSON.stringify(row.keyName)}
-                    </span>
-                    <span className="text-gray-500 mr-1">:</span>
+                    {row.keyName !== undefined && (
+                      <>
+                        <span className="text-json-key">
+                          {typeof row.keyName === 'number' ? `[${row.keyName}]` : JSON.stringify(row.keyName)}
+                        </span>
+                        <span className="text-gray-500 mr-1">:</span>
+                      </>
+                    )}
+                    <Literal value={row.value} />
                   </>
-                )}
-                <Literal value={row.value} />
-              </div>
-            )
-          }
+                )
+              }
 
-          if (row.kind === 'close') {
-            const closeBrace = getType(row.value) === 'array' ? ']' : '}'
+              if (row.kind === 'close') {
+                const closeBrace = getType(row.value) === 'array' ? ']' : '}'
+                return <span className="text-gray-500">{closeBrace}</span>
+              }
+
+              const type = getType(row.value)
+              const openBrace = type === 'array' ? '[' : '{'
+              const closeBrace = type === 'array' ? ']' : '}'
+              const collapsed = row.collapsed ?? false
+
+              return (
+                <>
+                  {row.keyName !== undefined && (
+                    <>
+                      <span className="text-json-key">
+                        {typeof row.keyName === 'number' ? `[${row.keyName}]` : JSON.stringify(row.keyName)}
+                      </span>
+                      <span className="text-gray-500 mr-1">:</span>
+                    </>
+                  )}
+                  <button
+                    className="inline-flex items-center justify-center w-4 h-4 mr-1 rounded hover:bg-gray-100 cursor-pointer select-none"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      toggle(row.path)
+                    }}
+                    aria-label={collapsed ? 'Expand' : 'Collapse'}
+                  >
+                    <span className="text-xs text-gray-500">{collapsed ? '▶' : '▼'}</span>
+                  </button>
+                  <span className="text-gray-500">{openBrace}</span>
+                  {collapsed && (
+                    <>
+                      <span className="text-gray-400">…</span>
+                      <span className="text-gray-500">{closeBrace}</span>
+                      <span className="text-gray-400 ml-1">{row.childCount} items</span>
+                    </>
+                  )}
+                </>
+              )
+            })()
+
             return (
               <div
-                key={row.id}
-                ref={el => { rowRefs.current[i] = el }}
+                key={virtualItem.key}
                 className={focusClass}
-                style={{ paddingLeft: indent }}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: `${virtualItem.size}px`,
+                  transform: `translateY(${virtualItem.start}px)`,
+                  paddingLeft: indent,
+                }}
                 onClick={() => setFocusedIndex(i)}
               >
-                <span className="text-gray-500">{closeBrace}</span>
+                {content}
               </div>
             )
-          }
-
-          const type = getType(row.value)
-          const openBrace = type === 'array' ? '[' : '{'
-          const closeBrace = type === 'array' ? ']' : '}'
-          const collapsed = row.collapsed ?? false
-
-          return (
-            <div
-              key={row.id}
-              ref={el => { rowRefs.current[i] = el }}
-              className={focusClass}
-              style={{ paddingLeft: indent }}
-              onClick={() => setFocusedIndex(i)}
-            >
-              {row.keyName !== undefined && (
-                <>
-                  <span className="text-json-key">
-                    {typeof row.keyName === 'number' ? `[${row.keyName}]` : JSON.stringify(row.keyName)}
-                  </span>
-                  <span className="text-gray-500 mr-1">:</span>
-                </>
-              )}
-              <button
-                className="inline-flex items-center justify-center w-4 h-4 mr-1 rounded hover:bg-gray-100 cursor-pointer select-none"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  toggle(row.path)
-                }}
-                aria-label={collapsed ? 'Expand' : 'Collapse'}
-              >
-                <span className="text-xs text-gray-500">{collapsed ? '▶' : '▼'}</span>
-              </button>
-              <span className="text-gray-500">{openBrace}</span>
-              {collapsed && (
-                <>
-                  <span className="text-gray-400">…</span>
-                  <span className="text-gray-500">{closeBrace}</span>
-                  <span className="text-gray-400 ml-1">{row.childCount} items</span>
-                </>
-              )}
-            </div>
-          )
-        })}
+          })}
+        </div>
       </div>
 
       <div className="bg-white border-t border-gray-200 pt-2 mt-2">
