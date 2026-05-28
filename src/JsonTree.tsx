@@ -376,9 +376,36 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
             const indent = row.depth * 16
             const isFocused = i === focusedIndex
             const rowMatch = matchStates.get(i)
-            const matchClass = rowMatch?.isMatch ? 'bg-yellow-100' : ''
-            const dimClass = rowMatch?.isDimmed ? 'opacity-50' : ''
-            const focusClass = isFocused ? 'bg-blue-50 ring-1 ring-blue-300 opacity-100' : ''
+            const isMatch = rowMatch?.isMatch ?? false
+            const isDimmed = rowMatch?.isDimmed ?? false
+
+            let rowClasses = 'transition-colors '
+            if (isMatch) {
+              rowClasses += 'bg-yellow-100 dark:bg-yellow-900/40 hover:bg-yellow-200 dark:hover:bg-yellow-900/60 '
+            } else if (isFocused) {
+              rowClasses += 'bg-blue-50 dark:bg-blue-900/30 ring-1 ring-blue-300 dark:ring-blue-700 opacity-100 '
+            } else {
+              rowClasses += 'hover:bg-gray-50 dark:hover:bg-gray-800/50 '
+            }
+            if (isDimmed && !isFocused) {
+              rowClasses += 'opacity-50 '
+            }
+
+            const guideWidth = row.depth * 16 + 1
+            const rowStyle: React.CSSProperties = {
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: '100%',
+              height: `${virtualItem.size}px`,
+              transform: `translateY(${virtualItem.start}px)`,
+              paddingLeft: indent,
+              backgroundImage: row.depth > 0
+                ? `repeating-linear-gradient(90deg, transparent, transparent 15px, rgba(156,163,175,0.12) 15px, rgba(156,163,175,0.12) 16px)`
+                : undefined,
+              backgroundSize: row.depth > 0 ? `${guideWidth}px 100%` : undefined,
+              backgroundRepeat: 'no-repeat',
+            }
 
             const content = (() => {
               if (row.kind === 'scalar') {
@@ -389,7 +416,7 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
                         <span className="text-json-key">
                           {typeof row.keyName === 'number' ? `[${row.keyName}]` : JSON.stringify(row.keyName)}
                         </span>
-                        <span className="text-gray-500 mr-1">:</span>
+                        <span className="text-gray-400 dark:text-gray-600 mr-1">:</span>
                       </>
                     )}
                     {editingPath === row.path ? (
@@ -408,12 +435,12 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
                           }
                         }}
                         onBlur={() => setEditingPath(null)}
-                        className="font-mono text-sm outline-none border-b-2 border-blue-400 bg-transparent inline-block"
-                        style={{ width: `${Math.max(24, editDraft.length * 8 + 16)}px` }}
+                        className="font-mono text-sm outline-none border-b-2 border-indigo-400 dark:border-indigo-500 bg-transparent text-gray-900 dark:text-gray-100 inline-block transition-colors"
+                        style={{ width: `${Math.max(40, editDraft.length * 9 + 20)}px` }}
                       />
                     ) : (
                       <span
-                        className="cursor-pointer hover:underline"
+                        className="cursor-pointer rounded px-0.5 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                         onClick={e => {
                           e.stopPropagation()
                           startEdit(row)
@@ -428,7 +455,7 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
 
               if (row.kind === 'close') {
                 const closeBrace = getType(row.value) === 'array' ? ']' : '}'
-                return <span className="text-gray-500">{closeBrace}</span>
+                return <span className="text-gray-500 dark:text-gray-400">{closeBrace}</span>
               }
 
               const type = getType(row.value)
@@ -443,25 +470,25 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
                       <span className="text-json-key">
                         {typeof row.keyName === 'number' ? `[${row.keyName}]` : JSON.stringify(row.keyName)}
                       </span>
-                      <span className="text-gray-500 mr-1">:</span>
+                      <span className="text-gray-400 dark:text-gray-600 mr-1">:</span>
                     </>
                   )}
                   <button
-                    className="inline-flex items-center justify-center w-4 h-4 mr-1 rounded hover:bg-gray-100 cursor-pointer select-none"
+                    className="inline-flex items-center justify-center w-4 h-4 mr-1 rounded text-gray-400 dark:text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-600 dark:hover:text-gray-300 cursor-pointer select-none transition-colors"
                     onClick={(e) => {
                       e.stopPropagation()
                       toggle(row.path)
                     }}
                     aria-label={collapsed ? 'Expand' : 'Collapse'}
                   >
-                    <span className="text-xs text-gray-500">{collapsed ? '▶' : '▼'}</span>
+                    <span className="text-[10px]">{collapsed ? '▶' : '▼'}</span>
                   </button>
-                  <span className="text-gray-500">{openBrace}</span>
+                  <span className="text-gray-500 dark:text-gray-400">{openBrace}</span>
                   {collapsed && (
                     <>
-                      <span className="text-gray-400">…</span>
-                      <span className="text-gray-500">{closeBrace}</span>
-                      <span className="text-gray-400 ml-1">{row.childCount} items</span>
+                      <span className="text-gray-400 dark:text-gray-600">…</span>
+                      <span className="text-gray-500 dark:text-gray-400">{closeBrace}</span>
+                      <span className="text-gray-400 dark:text-gray-600 ml-1">{row.childCount} items</span>
                     </>
                   )}
                 </>
@@ -471,16 +498,8 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
             return (
               <div
                 key={virtualItem.key}
-                className={`${matchClass} ${dimClass} ${focusClass}`}
-                style={{
-                  position: 'absolute',
-                  top: 0,
-                  left: 0,
-                  width: '100%',
-                  height: `${virtualItem.size}px`,
-                  transform: `translateY(${virtualItem.start}px)`,
-                  paddingLeft: indent,
-                }}
+                className={rowClasses}
+                style={rowStyle}
                 onClick={() => setFocusedIndex(i)}
               >
                 {content}
@@ -490,13 +509,13 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
         </div>
       </div>
 
-      <div className="bg-white border-t border-gray-200 pt-2 mt-2">
-        <div className="flex flex-wrap items-center gap-1 text-xs text-gray-600 font-mono mb-2">
+      <div className="bg-white dark:bg-gray-950 border-t border-gray-200 dark:border-gray-800 pt-2 pb-1 mt-2">
+        <div className="flex flex-wrap items-center gap-1 text-[11px] font-mono mb-2">
           {breadcrumb.map((seg, i) => (
             <span key={seg.path} className="flex items-center">
-              {i > 0 && <span className="mx-1 text-gray-400">{'>'}</span>}
+              {i > 0 && <span className="mx-1 text-gray-300 dark:text-gray-700">{'>'}</span>}
               <button
-                className="hover:text-blue-600 hover:underline cursor-pointer px-1 rounded"
+                className="px-1.5 py-0.5 rounded-md bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors cursor-pointer"
                 onClick={() => {
                   expand(seg.path)
                   focusPath(seg.path)
@@ -518,8 +537,8 @@ export default function JsonTree({ value, generation = 0, onEdit }: JsonTreeProp
               containerRef.current?.focus()
             }
           }}
-          placeholder="Search... (press / to focus)"
-          className="w-full px-2 py-1 border border-gray-300 rounded text-xs font-mono outline-none focus:border-blue-400"
+          placeholder="Search keys, values, or JSONPath..."
+          className="w-full px-2.5 py-1.5 bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg text-xs font-mono outline-none focus:border-indigo-400 dark:focus:border-indigo-500 focus:ring-1 focus:ring-indigo-400/30 dark:focus:ring-indigo-500/30 text-gray-900 dark:text-gray-100 placeholder-gray-400 dark:placeholder-gray-600 transition-all"
         />
       </div>
     </div>
